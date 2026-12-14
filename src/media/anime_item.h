@@ -21,6 +21,7 @@
 #include <string>
 #include <vector>
 #include <memory>
+#include <set>
 
 #include "media/anime.h"
 
@@ -145,6 +146,12 @@ public:
   std::vector<std::wstring> GetUserSynonyms() const;
 
   bool SetEpisodeAvailability(int number, bool available, const std::wstring& path);
+
+  // Set to false during bulk operations (e.g. library scans) to avoid a UI
+  // refresh for every single episode. Affected IDs are collected in
+  // pending_availability_changes for the caller to flush afterwards.
+  static inline bool notify_availability_changes = true;
+  static inline std::set<int> pending_availability_changes;
   void SetFolder(const std::wstring& folder);
   void SetNextEpisodePath(const std::wstring& path);
   void SetUseAlternative(bool use_alternative);
