@@ -224,6 +224,8 @@ void Engine::InitializeTitles() {
 void Engine::UpdateTitles(const anime::Item& anime_item, bool erase_ids) {
   const int anime_id = anime_item.GetId();
 
+  ++titles_generation_;
+
   db_[anime_id].normal_titles.clear();
   db_[anime_id].trigrams.clear();
 

@@ -55,6 +55,8 @@ public:
   bool Search(const std::wstring& title, std::vector<int>& anime_ids);
 
   void InitializeTitles();
+  // Incremented whenever title data changes; lets callers invalidate caches.
+  unsigned titles_generation() const { return titles_generation_; }
   void UpdateTitles(const anime::Item& anime_item, bool erase_ids = false);
 
   sorted_scores_t GetScores() const;
@@ -111,6 +113,7 @@ private:
     std::vector<trigram_container_t> trigrams;
   };
   std::map<int, ScoreStore> db_;
+  unsigned titles_generation_ = 0;
   sorted_scores_t scores_;
 };
 
