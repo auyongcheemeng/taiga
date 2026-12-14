@@ -552,19 +552,12 @@ bool Item::SetEpisodeAvailability(int number, bool available,
     if (static_cast<size_t>(number) > local_info_.available_episodes.size()) {
       local_info_.available_episodes.resize(number);
     }
-    const bool changed = local_info_.available_episodes.at(number - 1) != available;
     local_info_.available_episodes.at(number - 1) = available;
     if (number == GetMyLastWatchedEpisode() + 1) {
       SetNextEpisodePath(path);
     }
 
-    if (changed) {
-      if (notify_availability_changes) {
-        ui::OnEpisodeAvailabilityChange(GetId());
-      } else {
-        pending_availability_changes.insert(GetId());
-      }
-    }
+    ui::OnEpisodeAvailabilityChange(GetId());
 
     return true;
   }

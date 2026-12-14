@@ -18,10 +18,8 @@
 
 #pragma once
 
-#include <cstdint>
 #include <optional>
 #include <string>
-#include <unordered_map>
 
 #include "base/file_search.h"
 #include "track/episode.h"
@@ -38,27 +36,9 @@ public:
   void set_episode_number(int episode_number);
   void set_path_found(const std::wstring& path_found);
 
-  void ClearCache();
-
 private:
-  struct CachedFile {
-    uint64_t size = 0;
-    uint64_t mtime = 0;
-    int anime_id = 0;  // anime::ID_UNKNOWN (0) means "no match"
-    int lower = 0;
-    int upper = 0;
-  };
-
   bool OnDirectory(const base::FileSearchResult& result);
   bool OnFile(const base::FileSearchResult& result);
-
-  int IdentifyDirectory(const std::wstring& name);
-  void IdentifyFile(const std::wstring& path, CachedFile& cached);
-  void ValidateCache();
-
-  std::unordered_map<std::wstring, CachedFile> file_cache_;  // by full path
-  std::unordered_map<std::wstring, int> directory_cache_;    // by folder name
-  unsigned cache_generation_ = 0;
 
   std::optional<int> anime_id_;
   anime::Episode episode_;

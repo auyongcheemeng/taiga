@@ -30,14 +30,14 @@
 
 namespace track {
 
-int Scanner::IdentifyDirectory(const std::wstring& name) {
+bool Scanner::OnDirectory(const base::FileSearchResult& result) {
   static track::recognition::ParseOptions parse_options;
   parse_options.parse_path = false;
   parse_options.streaming_media = false;
 
-  if (!Meow.Parse(name, parse_options, episode_)) {
-    LOGD(L"Could not parse directory: {}", name);
-    return anime::ID_UNKNOWN;
+  if (!Meow.Parse(result.name, parse_options, episode_)) {
+    LOGD(L"Could not parse directory: {}", result.name);
+    return false;
   }
 
   static track::recognition::MatchOptions match_options;
@@ -51,45 +51,30 @@ int Scanner::IdentifyDirectory(const std::wstring& name) {
 
   const auto anime_item = anime::db.Find(episode_.anime_id);
 
-  if (anime_item && Meow.IsValidAnimeType(episode_))
-    return anime_item->GetId();
+  if (anime_item && Meow.IsValidAnimeType(episode_)) {
+    if (anime_item->GetFolder().empty())
+      anime_item->SetFolder(AddTrailingSlash(result.root) + result.name);
 
-  return anime::ID_UNKNOWN;
-}
-
-bool Scanner::OnDirectory(const base::FileSearchResult& result) {
-  auto it = directory_cache_.find(result.name);
-  if (it == directory_cache_.end())
-    it = directory_cache_.emplace(result.name,
-                                  IdentifyDirectory(result.name)).first;
-
-  if (it->second == anime::ID_UNKNOWN)
-    return false;
-
-  const auto anime_item = anime::db.Find(it->second);
-  if (!anime_item)
-    return false;
-
-  if (anime_item->GetFolder().empty())
-    anime_item->SetFolder(AddTrailingSlash(result.root) + result.name);
-
-  if (anime_id_ && anime_id_.value() == anime_item->GetId()) {
-    path_found_ = AddTrailingSlash(result.root) + result.name;
-    if (options.skip_files)
-      return true;
+    if (anime_id_ && anime_id_.value() == anime_item->GetId()) {
+      path_found_ = AddTrailingSlash(result.root) + result.name;
+      if (options.skip_files)
+        return true;
+    }
   }
 
   return false;
 }
 
-void Scanner::IdentifyFile(const std::wstring& path, CachedFile& cached) {
+bool Scanner::OnFile(const base::FileSearchResult& result) {
+  const auto path = AddTrailingSlash(result.root) + result.name;
+
   static track::recognition::ParseOptions parse_options;
   parse_options.parse_path = true;
   parse_options.streaming_media = false;
 
   if (!Meow.Parse(path, parse_options, episode_)) {
-    LOGD(L"Could not parse filename: {}", path);
-    return;
+    LOGD(L"Could not parse filename: {}", result.name);
+    return false;
   }
 
   static track::recognition::MatchOptions match_options;
@@ -105,89 +90,40 @@ void Scanner::IdentifyFile(const std::wstring& path, CachedFile& cached) {
 
   if (anime_item && Meow.IsValidAnimeType(episode_) &&
       Meow.IsValidFileExtension(episode_)) {
-    cached.anime_id = anime_item->GetId();
-    cached.lower = anime::GetEpisodeLow(episode_);
-    cached.upper = anime::GetEpisodeHigh(episode_);
-  }
-}
+    const int upper_bound = anime::GetEpisodeHigh(episode_);
+    const int lower_bound = anime::GetEpisodeLow(episode_);
 
-bool Scanner::OnFile(const base::FileSearchResult& result) {
-  const auto path = AddTrailingSlash(result.root) + result.name;
-
-  const uint64_t size = (uint64_t{result.data.nFileSizeHigh} << 32) |
-                        result.data.nFileSizeLow;
-  const uint64_t mtime =
-      (uint64_t{result.data.ftLastWriteTime.dwHighDateTime} << 32) |
-      result.data.ftLastWriteTime.dwLowDateTime;
-
-  // Recognition is by far the most expensive step, so skip it for files that
-  // haven't changed since the last scan (including files that matched nothing).
-  auto [it, inserted] = file_cache_.try_emplace(path);
-  auto& cached = it->second;
-  if (inserted || cached.size != size || cached.mtime != mtime) {
-    cached = CachedFile{};
-    cached.size = size;
-    cached.mtime = mtime;
-    IdentifyFile(path, cached);
-  }
-
-  if (cached.anime_id == anime::ID_UNKNOWN)
-    return false;
-
-  const auto anime_item = anime::db.Find(cached.anime_id);
-  if (!anime_item)
-    return false;
-
-  const int upper_bound = cached.upper;
-  const int lower_bound = cached.lower;
-
-  // Episode counts can change over time, so this is checked on every scan.
-  if (!anime::IsValidEpisodeNumber(upper_bound,
-                                   anime_item->GetEpisodeCount()) ||
-      !anime::IsValidEpisodeNumber(lower_bound,
-                                   anime_item->GetEpisodeCount())) {
-    LOGD(L"Invalid episode number: {}-{}\nFile: {}",
-         lower_bound, upper_bound, path);
-    return false;
-  }
-
-  for (int i = lower_bound; i <= upper_bound; ++i) {
-    anime_item->SetEpisodeAvailability(i, true, path);
-  }
-
-  if (anime_id_ && anime_id_.value() == anime_item->GetId()) {
-    // Check if we've found the episode we were looking for
-    if (episode_number_ > 0 && episode_number_ >= lower_bound &&
-        episode_number_ <= upper_bound) {
-      path_found_ = path;
-      return true;
+    if (!anime::IsValidEpisodeNumber(upper_bound,
+                                     anime_item->GetEpisodeCount()) ||
+        !anime::IsValidEpisodeNumber(lower_bound,
+                                     anime_item->GetEpisodeCount())) {
+      const auto episode_number = anime::GetEpisodeRange(episode_);
+      LOGD(L"Invalid episode number: {}\nFile: {}", episode_number, path);
+      return false;
     }
-    // Check if all episodes are available
-    if (episode_number_ == 0 && IsAllEpisodesAvailable(*anime_item)) {
-      return true;
+
+    for (int i = lower_bound; i <= upper_bound; ++i) {
+      anime_item->SetEpisodeAvailability(i, true, path);
+    }
+
+    if (anime_id_ && anime_id_.value() == anime_item->GetId()) {
+      // Check if we've found the episode we were looking for
+      if (episode_number_ > 0 && episode_number_ >= lower_bound &&
+          episode_number_ <= upper_bound) {
+        path_found_ = path;
+        return true;
+      }
+      // Check if all episodes are available
+      if (episode_number_ == 0 && IsAllEpisodesAvailable(*anime_item)) {
+        return true;
+      }
     }
   }
 
   return false;
 }
 
-void Scanner::ClearCache() {
-  file_cache_.clear();
-  directory_cache_.clear();
-}
-
-void Scanner::ValidateCache() {
-  // Title data changed (anime added, titles edited, etc.), so earlier
-  // recognition results, including negative ones, may no longer be correct.
-  if (cache_generation_ != Meow.titles_generation()) {
-    ClearCache();
-    cache_generation_ = Meow.titles_generation();
-  }
-}
-
 bool Scanner::Search(const std::wstring& root) {
-  ValidateCache();
-
   return base::FileSearch::Search(root,
       [this](const base::FileSearchResult& result) {
         return OnDirectory(result);
@@ -258,9 +194,6 @@ void ScanAvailableEpisodes(bool silent, int anime_id, int episode_number) {
   auto anime_item = anime::db.Find(anime_id);
   bool found = false;
 
-  // Avoid refreshing the UI for every episode; one refresh happens at the end.
-  anime::Item::notify_availability_changes = false;
-
   if (anime_item) {
     // Check if the anime folder still exists
     anime::ValidateFolder(*anime_item);
@@ -303,11 +236,6 @@ void ScanAvailableEpisodes(bool silent, int anime_id, int episode_number) {
       }
     }
   }
-
-  anime::Item::notify_availability_changes = true;
-  for (const int id : anime::Item::pending_availability_changes)
-    ui::OnEpisodeAvailabilityChange(id);
-  anime::Item::pending_availability_changes.clear();
 
   if (!silent) {
     ui::taskbar_list.SetProgressState(TBPF_NOPROGRESS);
